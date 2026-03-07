@@ -1,0 +1,454 @@
+#!/usr/bin/env bash
+# install_ut99.sh - Install UT99 (Unreal Tournament GOTY) from locally archived files
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_VERSION="1.0"
+
+# shellcheck source=lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=lib/download.sh
+source "${SCRIPT_DIR}/lib/download.sh"
+
+# -- Constants --
+
+ISO_FILENAME="UT_GOTY_CD1.ISO"
+ISO_SHA256="e184984ca88f001c5ddd52035d76cd64e266e26c74975161b5ed72366c74704f"
+ISO_SIZE="649633792"
+
+BP4_FILENAME="utbonuspack4-zip.7z"
+BP4_SHA256="5b7a1080724a122a596c226c50d4dc7c2d7636ceaf067e9c12112014a170ffba"
+BP4_SIZE="11268844"
+
+DEFAULT_DEST="${XDG_DATA_HOME:-${HOME}/.local/share}/OldUnreal/UnrealTournament"
+
+# Patterns to exclude when extracting the ISO
+UNPACK_IGNORE_PATTERNS=(
+	'System/UnrealTournament.ini'
+	'System/User.ini'
+	'System/*.bat'
+	'System/*.dll'
+	'System/*.exe'
+	'Autorun.inf'
+	'Setup.exe'
+	'DirectX7'
+	'GameSpy'
+	'Microsoft'
+	'NetGamesUSA.com'
+	'System400'
+	'System/*.ctt'
+	'System/*.det'
+	'System/*.elt'
+	'System/*.est'
+	'System/*.frt'
+	'System/*.int'
+	'System/*.itt'
+	'System/*.nlt'
+	'System/*.ptt'
+	'System/*.rut'
+)
+
+# -- Usage --
+
+print_help () {
+	cat <<EOF
+install_ut99.sh v${SCRIPT_VERSION} - Install UT99 from local archive
+
+Usage: ${0##*/} [-h|--help] [--license] -s|--source <archive_dir>
+               [-d|--destination <install_dir>] [--app] [--desktop]
+
+Options:
+    -h, --help          Show this help message
+    --license           Show license (AGPLv3)
+    -s, --source        Path to archive/ut99/ directory (required)
+    -d, --destination   Install directory (default: ${DEFAULT_DEST})
+    --app               Create XDG application menu entry
+    --desktop           Create desktop shortcut
+
+Dependencies: bash, 7z or 7zz, tar
+
+Examples:
+    ${0##*/} -s ./archive/ut99
+    ${0##*/} -s ./archive/ut99 -d ~/Games/UT99
+    ${0##*/} -s ./archive/ut99 --app --desktop
+EOF
+}
+
+# -- Helper Functions --
+
+# find_linux_patch <patches_dir>
+# Finds the appropriate Linux patch for the current architecture.
+# UT99 patches are per-architecture (e.g., -Linux-amd64, -Linux-arm64).
+find_linux_patch () {
+	local patches_dir="${1}"
+	local arch
+	arch="$(detect_arch)"
+
+	# Map uname arch to OldUnreal patch naming (they use amd64/arm64, not x86_64/aarch64)
+	local alt_arch
+	case "${arch}" in
+		x86_64)  alt_arch="amd64" ;;
+		aarch64) alt_arch="arm64" ;;
+		*)       alt_arch="${arch}" ;;
+	esac
+
+	# Case-insensitive matching, try both uname and OldUnreal arch names
+	local pattern
+	for pattern in "*-[Ll]inux-${alt_arch}"* "*-[Ll]inux-${arch}"*
+	do
+		local match
+		# shellcheck disable=SC2086
+		match="$(find "${patches_dir}" -maxdepth 1 -iname ${pattern} -type f 2>/dev/null | head -1)" || true
+		if [[ -n "${match}" ]]
+		then
+			echo "${match}"
+			return 0
+		fi
+	done
+
+	# Fallback to generic linux
+	for pattern in "*-[Ll]inux."* "*-[Ll]inux"*
+	do
+		local match
+		# shellcheck disable=SC2086
+		match="$(find "${patches_dir}" -maxdepth 1 -iname ${pattern} -type f 2>/dev/null | head -1)" || true
+		if [[ -n "${match}" ]]
+		then
+			echo "${match}"
+			return 0
+		fi
+	done
+
+	return 1
+}
+
+# detect_7z_snl_flag
+# Returns the appropriate symlink flag for the detected 7z version.
+detect_7z_snl_flag () {
+	local sevenzip
+	sevenzip="$(detect_7z)"
+
+	local version_output
+	version_output="$("${sevenzip}" 2>&1 | head -2)" || true
+
+	local version_regex='([0-9]+)\.([0-9]+)'
+	if [[ "${version_output}" =~ ${version_regex} ]]
+	then
+		local major="${BASH_REMATCH[1]}"
+		local minor="${BASH_REMATCH[2]}"
+		if [[ "${major}" -gt 25 ]] || { [[ "${major}" -eq 25 ]] && [[ "${minor}" -ge 1 ]]; }
+		then
+			echo "-snld"
+			return
+		fi
+	fi
+	echo "-snl"
+}
+
+# get_ue_system_suffix
+# Returns the System folder suffix based on architecture (64, ARM64, or empty).
+get_ue_system_suffix () {
+	local arch
+	arch="$(detect_arch)"
+
+	case "${arch}" in
+		x86_64)
+			echo "64"
+			;;
+		aarch64)
+			echo "ARM64"
+			;;
+		*)
+			echo ""
+			;;
+	esac
+}
+
+# get_arch_binary_suffix
+# Returns the binary suffix based on architecture (-amd64, -arm64, or empty).
+get_arch_binary_suffix () {
+	local arch
+	arch="$(detect_arch)"
+
+	case "${arch}" in
+		x86_64)
+			echo "-amd64"
+			;;
+		aarch64)
+			echo "-arm64"
+			;;
+		*)
+			echo ""
+			;;
+	esac
+}
+
+# -- Main --
+
+main () {
+	local source_dir=""
+	local dest_dir="${DEFAULT_DEST}"
+	local create_app_entry="off"
+	local create_desktop_shortcut="off"
+
+	while [[ $# -gt 0 ]]
+	do
+		case "${1}" in
+			-h|--help)
+				print_help
+				exit 0
+				;;
+			--license)
+				print_license
+				exit 0
+				;;
+			-s|--source)
+				[[ $# -lt 2 ]] && log_fatal "Missing value for ${1}"
+				source_dir="${2}"
+				shift
+				;;
+			-d|--destination)
+				[[ $# -lt 2 ]] && log_fatal "Missing value for ${1}"
+				dest_dir="${2}"
+				shift
+				;;
+			--app)
+				create_app_entry="on"
+				;;
+			--desktop)
+				create_desktop_shortcut="on"
+				;;
+			*)
+				log_fatal "Unknown argument: ${1}. Use -h for help."
+				;;
+		esac
+		shift
+	done
+
+	if [[ -z "${source_dir}" ]]
+	then
+		log_fatal "Source directory is required (-s). Use -h for help."
+	fi
+
+	if [[ ! -d "${source_dir}" ]]
+	then
+		log_fatal "Source directory does not exist: ${source_dir}"
+	fi
+
+	# Resolve to absolute paths
+	source_dir="$(cd "${source_dir}" >/dev/null && pwd)"
+	ensure_dir "${dest_dir}"
+	dest_dir="$(cd "${dest_dir}" >/dev/null && pwd)"
+
+	# Check dependencies
+	local sevenzip
+	sevenzip="$(detect_7z)"
+	check_dep tar
+
+	# Verify source files
+	local iso_path="${source_dir}/${ISO_FILENAME}"
+	local bp4_path="${source_dir}/${BP4_FILENAME}"
+	local patches_dir="${source_dir}/patches"
+
+	[[ -f "${iso_path}" ]] || log_fatal "ISO not found: ${iso_path}"
+	[[ -f "${bp4_path}" ]] || log_fatal "Bonus Pack 4 not found: ${bp4_path}"
+
+	local patch_file
+	patch_file="$(find_linux_patch "${patches_dir}")" || \
+		log_fatal "No Linux patch found in ${patches_dir} for architecture $(detect_arch)"
+
+	log_info "=== UT99 Installer (from local archive) ==="
+	log_info "Source:      ${source_dir}"
+	log_info "Destination: ${dest_dir}"
+	log_info "Patch:       ${patch_file##*/}"
+	echo ""
+
+	# Verify checksums
+	log_info "Step 1: Verify file checksums"
+	verify_file "${iso_path}" "${ISO_SHA256}" "${ISO_SIZE}" || \
+		log_fatal "ISO checksum verification failed"
+	log_success "ISO checksum verified"
+
+	verify_file "${bp4_path}" "${BP4_SHA256}" "${BP4_SIZE}" || \
+		log_fatal "Bonus Pack 4 checksum verification failed"
+	log_success "Bonus Pack 4 checksum verified"
+	echo ""
+
+	# Confirm installation
+	if ! prompt_yesno "Install UT99 to ${dest_dir}?"
+	then
+		log_info "Installation cancelled."
+		exit 0
+	fi
+	echo ""
+
+	ensure_dir "${dest_dir}"
+
+	# Step 2: Extract ISO
+	log_info "Step 2: Extract game files from ISO"
+
+	local exclude_args=()
+	local pattern
+	for pattern in "${UNPACK_IGNORE_PATTERNS[@]}"
+	do
+		exclude_args+=("-x!${pattern}")
+	done
+
+	local snl_flag
+	snl_flag="$(detect_7z_snl_flag)"
+
+	"${sevenzip}" x "${iso_path}" \
+		-y -bsp1 -bso0 -bse2 -aoa \
+		"${snl_flag}" \
+		-o"${dest_dir}" \
+		"${exclude_args[@]}" || log_fatal "Failed to extract ISO"
+
+	log_success "ISO extracted"
+	echo ""
+
+	# Step 3: Extract Bonus Pack 4
+	log_info "Step 3: Extract Bonus Pack 4"
+	"${sevenzip}" x "${bp4_path}" \
+		-y -bsp1 -bso0 -bse2 -aoa \
+		"${snl_flag}" \
+		-o"${dest_dir}" || log_fatal "Failed to extract Bonus Pack 4"
+	log_success "Bonus Pack 4 extracted"
+	echo ""
+
+	# Step 4: Apply Linux patch
+	log_info "Step 4: Apply Linux patch"
+	tar xf "${patch_file}" --overwrite -C "${dest_dir}" || \
+		log_fatal "Failed to extract patch"
+	log_success "Patch applied: ${patch_file##*/}"
+	echo ""
+
+	# Step 5: Unpack .uz compressed maps
+	log_info "Step 5: Unpack compressed maps"
+
+	local sys_suffix
+	sys_suffix="$(get_ue_system_suffix)"
+	local bin_suffix
+	bin_suffix="$(get_arch_binary_suffix)"
+
+	local ucc_bin="${dest_dir}/System${sys_suffix}/ucc-bin${bin_suffix}"
+
+	if [[ ! -f "${ucc_bin}" ]]
+	then
+		log_error "ucc-bin not found at: ${ucc_bin}"
+		log_error "Map decompression skipped. You may need to decompress .uz maps manually."
+	else
+		chmod +x "${ucc_bin}" 2>/dev/null || true
+
+		local uz_count=0
+		local uz_file
+		for uz_file in "${dest_dir}/Maps"/*.unr.uz
+		do
+			[[ -f "${uz_file}" ]] || continue
+
+			local map_basename="${uz_file##*/}"
+			local map_uncompressed="${map_basename%.uz}"
+			local target_path="${dest_dir}/Maps/${map_uncompressed}"
+
+			if [[ -f "${target_path}" ]]
+			then
+				rm -f "${uz_file}"
+				continue
+			fi
+
+			log_step "Decompressing: ${map_basename}"
+
+			local decompress_staging="${dest_dir}/System${sys_suffix}/${map_uncompressed}"
+
+			# ucc-bin must be run from its directory
+			(cd "${dest_dir}/System${sys_suffix}" && \
+				"${ucc_bin}" decompress "../Maps/${map_basename}" -nohomedir &>/dev/null) || {
+				log_error "Failed to decompress: ${map_basename}"
+				continue
+			}
+
+			if [[ -f "${decompress_staging}" ]]
+			then
+				mv -f "${decompress_staging}" "${target_path}"
+				rm -f "${uz_file}"
+				uz_count=$((uz_count + 1))
+			fi
+		done
+
+		log_success "Decompressed ${uz_count} map(s)"
+	fi
+	echo ""
+
+	# Step 6: Special fix - DM-Cybrosis copy
+	log_info "Step 6: Apply game-specific fixes"
+	local cybrosis_src="${dest_dir}/Maps/DM-Cybrosis][.unr"
+	local cybrosis_dst="${dest_dir}/Maps/DOM-Cybrosis][.unr"
+
+	if [[ -f "${cybrosis_src}" ]] && [[ ! -f "${cybrosis_dst}" ]]
+	then
+		cp "${cybrosis_src}" "${cybrosis_dst}"
+		log_success "Copied DM-Cybrosis][.unr to DOM-Cybrosis][.unr"
+	else
+		log_step "Cybrosis fix not needed or already applied"
+	fi
+	echo ""
+
+	# Step 7: Remove extra i18n files
+	log_info "Step 7: Clean up localization files"
+	local i18n_dir="${dest_dir}/SystemLocalized"
+	if [[ -d "${i18n_dir}" ]]
+	then
+		local i18n_exts=("ctt" "det" "elt" "est" "frt" "kot" "int" "itt" "nlt" "ptt" "rut" "smt" "tmt")
+		local ext
+		for ext in "${i18n_exts[@]}"
+		do
+			find "${i18n_dir}" -name "*.${ext}" -delete 2>/dev/null || true
+			find "${dest_dir}/System" -name "*.${ext}" -delete 2>/dev/null || true
+		done
+		rmdir "${i18n_dir}" 2>/dev/null || true
+		log_success "Localization files cleaned"
+	else
+		log_step "No SystemLocalized directory found, skipping"
+	fi
+	echo ""
+
+	# Step 8: Create desktop entries
+	local bin_path="${dest_dir}/System${sys_suffix}/ut-bin${bin_suffix}"
+	local icon_path="${dest_dir}/Help/Unreal.ico"
+
+	if [[ "${create_app_entry}" == "on" ]]
+	then
+		log_info "Step 8a: Create application menu entry"
+		create_desktop_entry \
+			"${XDG_DATA_HOME:-${HOME}/.local/share}/applications/OldUnreal-UT99.desktop" \
+			"Unreal Tournament: GOTY" \
+			"${bin_path}" \
+			"${icon_path}" \
+			"UT;UT99;Unreal Tournament 1999;"
+		echo ""
+	fi
+
+	if [[ "${create_desktop_shortcut}" == "on" ]]
+	then
+		log_info "Step 8b: Create desktop shortcut"
+		local desktop_dir
+		desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || echo "${HOME}/Desktop")"
+		if [[ -d "${desktop_dir}" ]]
+		then
+			create_desktop_entry \
+				"${desktop_dir}/UnrealTournament.desktop" \
+				"Unreal Tournament: GOTY" \
+				"${bin_path}" \
+				"${icon_path}" \
+				"UT;UT99;Unreal Tournament 1999;"
+		else
+			log_step "Desktop directory not found, skipping"
+		fi
+		echo ""
+	fi
+
+	log_info "=== UT99 installed successfully ==="
+	log_info "Launch: ${bin_path}"
+}
+
+main "$@"

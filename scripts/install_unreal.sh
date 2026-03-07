@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+# install_unreal.sh - Install Unreal Gold from locally archived files
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_VERSION="1.0"
+
+# shellcheck source=lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=lib/download.sh
+source "${SCRIPT_DIR}/lib/download.sh"
+
+# -- Constants --
+
+ISO_FILENAME="UNREAL_GOLD.ISO"
+ISO_SHA256="7e360d0cc9e5533f38859819fd3cbfea7c475ecd428f9f433b5f8e1d5742cbca"
+ISO_SIZE="676734976"
+
+DEFAULT_DEST="${XDG_DATA_HOME:-${HOME}/.local/share}/OldUnreal/UnrealGold"
+
+# Patterns to exclude when extracting the ISO
+UNPACK_IGNORE_PATTERNS=(
+	'SYSTEM/Unreal.ini'
+	'SYSTEM/User.ini'
+	'SYSTEM/*.bat'
+	'SYSTEM/*.dll'
+	'SYSTEM/*.exe'
+	'AUTORUN.INF'
+	'AUTOPLAY.EXE'
+	'SETUP.EXE'
+	'UNINSTAL.EXE'
+	'DIRECTX7'
+	'MANUALS/Acrobat'
+	'SYSTEMLOCALIZED'
+	'SYSTEM/*.ctt'
+	'SYSTEM/*.det'
+	'SYSTEM/*.elt'
+	'SYSTEM/*.est'
+	'SYSTEM/*.frt'
+	'SYSTEM/*.int'
+	'SYSTEM/*.itt'
+	'SYSTEM/*.nlt'
+	'SYSTEM/*.ptt'
+	'SYSTEM/*.rut'
+)
+
+# Casing corrections: UPPERCASE|ProperCase
+CASING_MAP=(
+	"HELP|Help"
+	"MANUALS|Manuals"
+	"MAPS|Maps"
+	"MUSIC|Music"
+	"SOUNDS|Sounds"
+	"SYSTEM|System"
+	"TEXTURES|Textures"
+)
+
+# -- Usage --
+
+print_help () {
+	cat <<EOF
+install_unreal.sh v${SCRIPT_VERSION} - Install Unreal Gold from local archive
+
+Usage: ${0##*/} [-h|--help] [--license] -s|--source <archive_dir>
+               [-d|--destination <install_dir>] [--app] [--desktop]
+
+Options:
+    -h, --help          Show this help message
+    --license           Show license (AGPLv3)
+    -s, --source        Path to archive/unreal_gold/ directory (required)
+    -d, --destination   Install directory (default: ${DEFAULT_DEST})
+    --app               Create XDG application menu entry
+    --desktop           Create desktop shortcut
+
+Dependencies: bash, 7z or 7zz, tar
+
+Examples:
+    ${0##*/} -s ./archive/unreal_gold
+    ${0##*/} -s ./archive/unreal_gold -d ~/Games/UnrealGold
+    ${0##*/} -s ./archive/unreal_gold --app --desktop
+EOF
+}
+
+# -- Helper Functions --
+
+# find_linux_patch <patches_dir>
+# Finds the appropriate Linux patch file for the current architecture.
+find_linux_patch () {
+	local patches_dir="${1}"
+	local arch
+	arch="$(detect_arch)"
+
+	# Map uname arch to OldUnreal patch naming (they use amd64/arm64, not x86_64/aarch64)
+	local alt_arch
+	case "${arch}" in
+		x86_64)  alt_arch="amd64" ;;
+		aarch64) alt_arch="arm64" ;;
+		*)       alt_arch="${arch}" ;;
+	esac
+
+	# Try architecture-specific first, then generic -linux (case-insensitive)
+	local pattern
+	for pattern in "*-[Ll]inux-${alt_arch}"* "*-[Ll]inux-${arch}"* "*-[Ll]inux."* "*-[Ll]inux"*
+	do
+		local match
+		# shellcheck disable=SC2086
+		match="$(find "${patches_dir}" -maxdepth 1 -iname ${pattern} -type f 2>/dev/null | head -1)" || true
+		if [[ -n "${match}" ]]
+		then
+			echo "${match}"
+			return 0
+		fi
+	done
+
+	return 1
+}
+
+# detect_7z_snl_flag
+# Returns the appropriate symlink flag for the detected 7z version.
+detect_7z_snl_flag () {
+	local sevenzip
+	sevenzip="$(detect_7z)"
+
+	local version_output
+	version_output="$("${sevenzip}" 2>&1 | head -2)" || true
+
+	local version_regex='([0-9]+)\.([0-9]+)'
+	if [[ "${version_output}" =~ ${version_regex} ]]
+	then
+		local major="${BASH_REMATCH[1]}"
+		local minor="${BASH_REMATCH[2]}"
+		if [[ "${major}" -gt 25 ]] || { [[ "${major}" -eq 25 ]] && [[ "${minor}" -ge 1 ]]; }
+		then
+			echo "-snld"
+			return
+		fi
+	fi
+	echo "-snl"
+}
+
+# -- Main --
+
+main () {
+	local source_dir=""
+	local dest_dir="${DEFAULT_DEST}"
+	local create_app_entry="off"
+	local create_desktop_shortcut="off"
+
+	while [[ $# -gt 0 ]]
+	do
+		case "${1}" in
+			-h|--help)
+				print_help
+				exit 0
+				;;
+			--license)
+				print_license
+				exit 0
+				;;
+			-s|--source)
+				[[ $# -lt 2 ]] && log_fatal "Missing value for ${1}"
+				source_dir="${2}"
+				shift
+				;;
+			-d|--destination)
+				[[ $# -lt 2 ]] && log_fatal "Missing value for ${1}"
+				dest_dir="${2}"
+				shift
+				;;
+			--app)
+				create_app_entry="on"
+				;;
+			--desktop)
+				create_desktop_shortcut="on"
+				;;
+			*)
+				log_fatal "Unknown argument: ${1}. Use -h for help."
+				;;
+		esac
+		shift
+	done
+
+	if [[ -z "${source_dir}" ]]
+	then
+		log_fatal "Source directory is required (-s). Use -h for help."
+	fi
+
+	if [[ ! -d "${source_dir}" ]]
+	then
+		log_fatal "Source directory does not exist: ${source_dir}"
+	fi
+
+	# Resolve to absolute paths
+	source_dir="$(cd "${source_dir}" >/dev/null && pwd)"
+	ensure_dir "${dest_dir}"
+	dest_dir="$(cd "${dest_dir}" >/dev/null && pwd)"
+
+	# Check dependencies
+	local sevenzip
+	sevenzip="$(detect_7z)"
+	check_dep tar
+
+	# Verify source files
+	local iso_path="${source_dir}/${ISO_FILENAME}"
+	if [[ ! -f "${iso_path}" ]]
+	then
+		log_fatal "ISO not found: ${iso_path}"
+	fi
+
+	local patches_dir="${source_dir}/patches"
+	local patch_file
+	patch_file="$(find_linux_patch "${patches_dir}")" || log_fatal "No Linux patch found in ${patches_dir}"
+
+	log_info "=== Unreal Gold Installer (from local archive) ==="
+	log_info "Source:      ${source_dir}"
+	log_info "Destination: ${dest_dir}"
+	log_info "Patch:       ${patch_file##*/}"
+	echo ""
+
+	# Verify ISO checksum
+	log_info "Step 1: Verify ISO checksum"
+	if ! verify_file "${iso_path}" "${ISO_SHA256}" "${ISO_SIZE}"
+	then
+		log_fatal "ISO checksum verification failed: ${iso_path}"
+	fi
+	log_success "ISO checksum verified"
+	echo ""
+
+	# Confirm installation
+	if ! prompt_yesno "Install Unreal Gold to ${dest_dir}?"
+	then
+		log_info "Installation cancelled."
+		exit 0
+	fi
+	echo ""
+
+	ensure_dir "${dest_dir}"
+	local staging_dir="${dest_dir}/.staging"
+
+	# Step 2: Extract ISO to staging
+	log_info "Step 2: Extract game files from ISO"
+	ensure_dir "${staging_dir}"
+
+	local exclude_args=()
+	local pattern
+	for pattern in "${UNPACK_IGNORE_PATTERNS[@]}"
+	do
+		exclude_args+=("-x!${pattern}")
+	done
+
+	local snl_flag
+	snl_flag="$(detect_7z_snl_flag)"
+
+	"${sevenzip}" x "${iso_path}" \
+		-y -bsp1 -bso0 -bse2 -aoa \
+		"${snl_flag}" \
+		-o"${staging_dir}" \
+		"${exclude_args[@]}" || log_fatal "Failed to extract ISO"
+
+	log_success "ISO extracted to staging"
+	echo ""
+
+	# Step 3: Correct file casing
+	log_info "Step 3: Correct file casing"
+	local pair
+	for pair in "${CASING_MAP[@]}"
+	do
+		local src_name="${pair%|*}"
+		local dst_name="${pair#*|}"
+
+		if [[ -d "${staging_dir}/${src_name}" ]]
+		then
+			log_step "${src_name} -> ${dst_name}"
+			ensure_dir "${dest_dir}/${dst_name}"
+			cp -rf "${staging_dir}/${src_name}/"* "${dest_dir}/${dst_name}/" || \
+				log_fatal "Failed to copy ${src_name} to ${dst_name}"
+		fi
+	done
+
+	rm -rf "${staging_dir}" || log_fatal "Failed to remove staging directory"
+	log_success "File casing corrected"
+	echo ""
+
+	# Step 4: Apply Linux patch
+	log_info "Step 4: Apply Linux patch"
+	tar xf "${patch_file}" --overwrite -C "${dest_dir}" || \
+		log_fatal "Failed to extract patch"
+	log_success "Patch applied: ${patch_file##*/}"
+	echo ""
+
+	# Step 5: Remove extra i18n files
+	log_info "Step 5: Clean up localization files"
+	local i18n_dir="${dest_dir}/SystemLocalized"
+	if [[ -d "${i18n_dir}" ]]
+	then
+		local i18n_exts=("ctt" "det" "elt" "est" "frt" "kot" "int" "itt" "nlt" "ptt" "rut" "smt" "tmt")
+		local ext
+		for ext in "${i18n_exts[@]}"
+		do
+			find "${i18n_dir}" -name "*.${ext}" -delete 2>/dev/null || true
+			# Also remove from System/ if duplicates exist
+			find "${dest_dir}/System" -name "*.${ext}" -delete 2>/dev/null || true
+		done
+		# Remove SystemLocalized if empty
+		rmdir "${i18n_dir}" 2>/dev/null || true
+		log_success "Localization files cleaned"
+	else
+		log_step "No SystemLocalized directory found, skipping"
+	fi
+	echo ""
+
+	# Step 6: Create desktop entries
+	local bin_path="${dest_dir}/System/unreal-bin"
+	local icon_path="${dest_dir}/Help/Unreal.ico"
+
+	if [[ "${create_app_entry}" == "on" ]]
+	then
+		log_info "Step 6a: Create application menu entry"
+		create_desktop_entry \
+			"${XDG_DATA_HOME:-${HOME}/.local/share}/applications/OldUnreal-UnrealGold.desktop" \
+			"Unreal Gold" \
+			"${bin_path}" \
+			"${icon_path}"
+		echo ""
+	fi
+
+	if [[ "${create_desktop_shortcut}" == "on" ]]
+	then
+		log_info "Step 6b: Create desktop shortcut"
+		local desktop_dir
+		desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || echo "${HOME}/Desktop")"
+		if [[ -d "${desktop_dir}" ]]
+		then
+			create_desktop_entry \
+				"${desktop_dir}/UnrealGold.desktop" \
+				"Unreal Gold" \
+				"${bin_path}" \
+				"${icon_path}"
+		else
+			log_step "Desktop directory not found, skipping"
+		fi
+		echo ""
+	fi
+
+	log_info "=== Unreal Gold installed successfully ==="
+	log_info "Launch: ${bin_path}"
+}
+
+main "$@"

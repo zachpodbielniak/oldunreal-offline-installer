@@ -1,0 +1,11 @@
+# Downloaded archive files (large binaries, not for version control)
+archive/
+
+# Editor swap/backup files
+*.swp
+*.swo
+*~
+*.bak
+
+# ShellCheck directive file is intentional, don't ignore it
+# !scripts/.shellcheckrc
