@@ -4,12 +4,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT_VERSION="1.0"
+SCRIPT_VERSION="1.1"
 
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=lib/download.sh
 source "${SCRIPT_DIR}/lib/download.sh"
+# shellcheck source=lib/mods.sh
+source "${SCRIPT_DIR}/lib/mods.sh"
 
 # -- Constants --
 
@@ -42,11 +44,11 @@ UNPACK_IGNORE_PATTERNS=(
 	'System/*.elt'
 	'System/*.est'
 	'System/*.frt'
-	'System/*.int'
 	'System/*.itt'
 	'System/*.nlt'
 	'System/*.ptt'
 	'System/*.rut'
+	# NOTE: .int is English locale — do NOT exclude it
 )
 
 # -- Usage --
@@ -57,21 +59,31 @@ install_ut99.sh v${SCRIPT_VERSION} - Install UT99 from local archive
 
 Usage: ${0##*/} [-h|--help] [--license] -s|--source <archive_dir>
                [-d|--destination <install_dir>] [--app] [--desktop]
+               [--install-mods] [--texture-quality=le|4k]
 
 Options:
-    -h, --help          Show this help message
-    --license           Show license (AGPLv3)
-    -s, --source        Path to archive/ut99/ directory (required)
-    -d, --destination   Install directory (default: ${DEFAULT_DEST})
-    --app               Create XDG application menu entry
-    --desktop           Create desktop shortcut
+    -h, --help               Show this help message
+    --license                Show license (AGPLv3)
+    -s, --source             Path to archive/ut99/ directory (required)
+    -d, --destination        Install directory (default: ${DEFAULT_DEST})
+    --app                    Create XDG application menu entry
+    --desktop                Create desktop shortcut
+    --install-mods           Install mods from <source>/mods/ (requires --include-mods
+                             to have been passed to download_ut99.sh first)
+    --texture-quality=le|4k  HD texture quality to install (default: 4k)
 
 Dependencies: bash, 7z or 7zz, tar
+Mod dependencies: innoextract (optional), p7zip-plugins (for .rar mod archives)
+
+Mods installed (--install-mods):
+    Official Bonus Packs 1-3, HD Textures (le or 4k), Nali Weapons 3,
+    Monster Hunt v613, Rocket Arena UT 1.60, Infiltration v2.9
 
 Examples:
     ${0##*/} -s ./archive/ut99
     ${0##*/} -s ./archive/ut99 -d ~/Games/UT99
-    ${0##*/} -s ./archive/ut99 --app --desktop
+    ${0##*/} -s ./archive/ut99 --install-mods
+    ${0##*/} -s ./archive/ut99 --install-mods --texture-quality=4k
 EOF
 }
 
@@ -191,6 +203,8 @@ main () {
 	local dest_dir="${DEFAULT_DEST}"
 	local create_app_entry="off"
 	local create_desktop_shortcut="off"
+	local install_mods="off"
+	local texture_quality="4k"
 
 	while [[ $# -gt 0 ]]
 	do
@@ -218,6 +232,16 @@ main () {
 				;;
 			--desktop)
 				create_desktop_shortcut="on"
+				;;
+			--install-mods)
+				install_mods="on"
+				;;
+			--texture-quality=*)
+				texture_quality="${1#--texture-quality=}"
+				if [[ "${texture_quality}" != "le" ]] && [[ "${texture_quality}" != "4k" ]]
+				then
+					log_fatal "Invalid texture quality '${texture_quality}'. Use 'le' or '4k'."
+				fi
 				;;
 			*)
 				log_fatal "Unknown argument: ${1}. Use -h for help."
@@ -251,7 +275,14 @@ main () {
 	local bp4_path="${source_dir}/${BP4_FILENAME}"
 	local patches_dir="${source_dir}/patches"
 
-	[[ -f "${iso_path}" ]] || log_fatal "ISO not found: ${iso_path}"
+	if [[ ! -f "${iso_path}" ]]
+	then
+		[[ -f "${source_dir}/UNREAL_GOLD.ISO" ]] && \
+			log_fatal "This looks like an Unreal Gold archive — use install_unreal.sh instead"
+		[[ -f "${source_dir}/UT2004.ISO" ]] && \
+			log_fatal "This looks like a UT2004 archive — use install_ut2004.sh instead"
+		log_fatal "ISO not found: ${iso_path}"
+	fi
 	[[ -f "${bp4_path}" ]] || log_fatal "Bonus Pack 4 not found: ${bp4_path}"
 
 	local patch_file
@@ -262,6 +293,7 @@ main () {
 	log_info "Source:      ${source_dir}"
 	log_info "Destination: ${dest_dir}"
 	log_info "Patch:       ${patch_file##*/}"
+	[[ "${install_mods}" == "on" ]] && log_info "Mods:        enabled (texture quality: ${texture_quality})"
 	echo ""
 
 	# Verify checksums
@@ -398,7 +430,8 @@ main () {
 	local i18n_dir="${dest_dir}/SystemLocalized"
 	if [[ -d "${i18n_dir}" ]]
 	then
-		local i18n_exts=("ctt" "det" "elt" "est" "frt" "kot" "int" "itt" "nlt" "ptt" "rut" "smt" "tmt")
+		# .int is English locale — keep it. Only remove actual translation files.
+	local i18n_exts=("ctt" "det" "elt" "est" "frt" "kot" "itt" "nlt" "ptt" "rut" "smt" "tmt")
 		local ext
 		for ext in "${i18n_exts[@]}"
 		do
@@ -412,13 +445,94 @@ main () {
 	fi
 	echo ""
 
-	# Step 8: Create desktop entries
+	# Step 8 (optional): Install mods
+	if [[ "${install_mods}" == "on" ]]
+	then
+		log_info "Step 8: Install mods"
+		local mods_dir="${source_dir}/mods"
+
+		if ! check_mods_downloaded "${source_dir}"
+		then
+			log_error "No mods found at ${mods_dir}"
+			log_error "Re-run download_ut99.sh with --include-mods first"
+		else
+			# Back up files that TC mods (Infiltration) will overwrite.
+			# Entry.unr is NOT in the patch — it comes from the ISO via .uz decompression.
+			# If Infiltration overwrites it, the base game won't start (missing Credits.u).
+			local entry_map="${dest_dir}/Maps/Entry.unr"
+			local entry_backup
+			entry_backup="$(mktemp)"
+			if [[ -f "${entry_map}" ]]
+			then
+				cp -f "${entry_map}" "${entry_backup}"
+			fi
+
+			# Bonus Packs 1-3
+			# BP1 + BP3 have wrapper dirs (auto-unwrapped by install_mod_archive)
+			# BP2 has loose .unr files at root — extract directly into Maps/
+			install_mod_archive "UT99 Bonus Pack 1" "${mods_dir}/utbonuspack-zip.zip" "${dest_dir}"
+			install_mod_archive "UT99 Bonus Pack 2" "${mods_dir}/utbonuspack2-zip.zip" "${dest_dir}/Maps"
+			install_mod_archive "UT99 Bonus Pack 3" "${mods_dir}/utbonuspack3-zip.zip" "${dest_dir}"
+
+			# HD texture pack
+			log_step "Installing HD texture pack (${texture_quality})"
+			install_texture_pack "${mods_dir}" "${dest_dir}" "${texture_quality}"
+
+			# Gameplay mods (each extracted to game root)
+			install_mod_archive "Nali Weapons 3" "${mods_dir}/NW3Final.rar" "${dest_dir}"
+			install_mod_archive "Monster Hunt v613" "${mods_dir}/MonsterHunt613.zip" "${dest_dir}"
+			install_mod_archive "Rocket Arena UT 1.60" "${mods_dir}/RocketArenaUT160_Raw.zip" "${dest_dir}"
+			install_mod_archive "Infiltration v2.9" "${mods_dir}/INF29man_full.zip" "${dest_dir}"
+
+			# Re-apply the patch to restore any core .u files that old mods (e.g.
+			# Infiltration ships 2002-era UWindow.u/UMenu.u) may have downgraded.
+			log_step "Re-applying patch to restore core files overwritten by mods"
+			tar xf "${patch_file}" --overwrite -C "${dest_dir}" 2>/dev/null || \
+				log_error "Failed to re-apply patch after mod install (non-fatal)"
+
+			# Restore Entry.unr — patch doesn't include it (it comes from the ISO as
+			# Entry.unr.uz). Infiltration's Entry.unr requires Credits.u which doesn't
+			# exist; restoring the original lets base UT99 launch normally.
+			if [[ -s "${entry_backup}" ]]
+			then
+				cp -f "${entry_backup}" "${entry_map}"
+				log_step "Restored Entry.unr (overwritten by Infiltration)"
+			fi
+			rm -f "${entry_backup}"
+
+			# Normalize any incorrectly-cased game dirs left by mod installs
+			# (e.g. BP1 extracts to 'system/' lowercase on Linux)
+			local _src _dst
+			declare -A _case_map=(
+				["system"]="System"
+				["maps"]="Maps"
+				["textures"]="Textures"
+				["sounds"]="Sounds"
+				["sound"]="Sounds"
+				["music"]="Music"
+				["animations"]="Animations"
+			)
+			for _src in "${!_case_map[@]}"
+			do
+				_dst="${dest_dir}/${_case_map[${_src}]}"
+				if [[ -d "${dest_dir}/${_src}" ]] && [[ "${dest_dir}/${_src}" != "${_dst}" ]]
+				then
+					ensure_dir "${_dst}"
+					cp -rf "${dest_dir}/${_src}/." "${_dst}/"
+					rm -rf "${dest_dir}/${_src}"
+				fi
+			done
+		fi
+		echo ""
+	fi
+
+	# Step 8/9: Create desktop entries
 	local bin_path="${dest_dir}/System${sys_suffix}/ut-bin${bin_suffix}"
 	local icon_path="${dest_dir}/Help/Unreal.ico"
 
 	if [[ "${create_app_entry}" == "on" ]]
 	then
-		log_info "Step 8a: Create application menu entry"
+		log_info "Step 9a: Create application menu entry"
 		create_desktop_entry \
 			"${XDG_DATA_HOME:-${HOME}/.local/share}/applications/OldUnreal-UT99.desktop" \
 			"Unreal Tournament: GOTY" \
@@ -430,7 +544,7 @@ main () {
 
 	if [[ "${create_desktop_shortcut}" == "on" ]]
 	then
-		log_info "Step 8b: Create desktop shortcut"
+		log_info "Step 9b: Create desktop shortcut"
 		local desktop_dir
 		desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || echo "${HOME}/Desktop")"
 		if [[ -d "${desktop_dir}" ]]

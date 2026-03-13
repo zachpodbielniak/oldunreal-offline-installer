@@ -44,6 +44,25 @@ GitHub releases API interaction:
 - **Parsing:** `extract_patch_assets` (jq/yq filter on saved JSON, outputs `filename|url|size` lines; handles both single-release and array-of-releases responses)
 - **Downloading:** `download_all_patches` (downloads all assets matching given filter suffixes)
 
+### `lib/mods.sh`
+
+Mod download, extraction, and installation:
+
+- **Validation:** `is_valid_archive <file>` — checks magic bytes (ZIP `PK`, 7z, RAR `Rar!`, PE `MZ`, gzip, bzip2) to detect HTML 200 error pages masquerading as downloads
+- **Download:** `download_mod_best_effort <name> <output_path> <url...>` — tries each URL in order, validates magic bytes after download, returns 0 on all failures (graceful, never aborts)
+- **Extraction:** `extract_mod_archive <archive> <dest>` — handles `.zip`, `.7z`, `.rar`, `.tar.gz`, `.tar.bz2`, `.tar`, `.exe` (innoextract first, 7z fallback)
+- **Texture install:** `install_texture_pack <mods_dir> <game_dir> <quality>` — copies all `.utx` files from `mods/textures_<quality>/` directly into `game/Textures/` (flattened, ignores nested subdirs)
+- **Status:** `check_mods_downloaded <archive_dir>` — returns 0 if `mods/` subdir exists with at least one file
+- **Mod install:** `install_mod_archive <name> <archive> <dest>` — extracts to staging, auto-unwraps all non-game-dir top-level wrapper directories, then copies to dest
+
+#### Auto-unwrap logic in `install_mod_archive`
+
+After extraction to a staging directory, every top-level directory that is **not** a known game directory is merged up to the staging root (its contents moved up, the wrapper removed). Known game directories that are left in place: `Maps`, `System`, `System64`, `SystemARM64`, `Textures`, `Music`, `Sounds`, `Animations`, `StaticMeshes`, `Help`, `Manual`, `Web`, `ForceFeedback`, `KarmaData`, `Benchmark`, `Speech`.
+
+This handles:
+- Single wrapper archives: `Infiltration/{Maps,System,...}` → contents moved to root
+- Mixed archives: `ChaosUT2/` (unknown, unwrapped) + `System/` (known, kept) in same archive
+
 ## Download Sources
 
 ### Game ISOs
@@ -79,6 +98,26 @@ Pre-compiled static binaries from `OldUnreal/FullGameInstallers` repo:
 - `Linux/deps/unshield-amd64`
 - `Linux/deps/unshield-arm64`
 
+### Mod Sources
+
+| Game | Mod | Source | Notes |
+|------|-----|--------|-------|
+| Unreal Gold | HD Textures 4K v3.5 | MediaFire (OldUnreal.com) | v3.0 fallback URL included |
+| UT99 | Bonus Packs 1-3 | Unreal Archive CDN (NA + EU OVH) | |
+| UT99 | HD Textures 4K v3.5.1 | MediaFire (OldUnreal.com) | v3.0 fallback URL included |
+| UT99 | Nali Weapons 3 Final | Unreal Archive CDN | |
+| UT99 | Monster Hunt v613 | GitHub `shrimpza/monsterhunt` + Unreal Archive CDN | Tag is `releases/v613` |
+| UT99 | Rocket Arena UT 1.60 | Unreal Archive CDN | |
+| UT99 | Infiltration v2.9 | Unreal Archive CDN | TC mod; launched separately via `-ini=Infiltration.ini` |
+| UT2004 | ECE Bonus Pack v1.0 | Unreal Archive CDN | `tar.bz2` format, no innoextract needed |
+| UT2004 | ChaosUT2 Evolution v3.76 | chaoticdreams.org | |
+| UT2004 | Ballistic Weapons v2.1 | Unreal Archive CDN | v2.5 is ModDB-only (403) |
+| UT2004 | Killing Floor v2.52 | ModDB | Always fails (403); graceful skip |
+| UT2004 | ONS Bonus Map Pack | Unreal Archive CDN | |
+| UT2004 | ONS Torlan Map Pack | Unreal Archive CDN | |
+
+All mod downloads are best-effort: failures are logged and the script continues.
+
 ## Installation Flow
 
 ### Unreal Gold
@@ -88,6 +127,7 @@ ISO → 7z extract to staging (exclude Windows/i18n files)
     → Correct casing (UPPERCASE → ProperCase)
     → Apply Linux patch (tar)
     → Remove extra i18n files
+    → [optional] Install HD texture pack
 ```
 
 The ISO uses all-uppercase directory names (`SYSTEM`, `MAPS`, etc.) but the game expects ProperCase (`System`, `Maps`). The installer copies from staging with corrected names.
@@ -102,12 +142,13 @@ TEXTURES → Textures
 ### UT99
 
 ```
-ISO → 7z extract directly to dest (exclude Windows/setup/i18n files)
+ISO → 7z extract directly to dest (exclude Windows/setup/non-English i18n files)
     → Extract Bonus Pack 4 (7z)
     → Apply Linux patch (tar)
     → Decompress .uz maps (ucc-bin from patch)
     → Copy DM-Cybrosis][.unr → DOM-Cybrosis][.unr
-    → Remove extra i18n files
+    → Remove non-English i18n files
+    → [optional] Install mods (see below)
 ```
 
 The UT99 ISO already uses proper casing, so no staging is needed. The `.uz` compressed maps require `ucc-bin` (shipped in the patch) to decompress. The Cybrosis map fix provides the Domination variant that references the Deathmatch map file.
@@ -115,6 +156,29 @@ The UT99 ISO already uses proper casing, so no staging is needed. The `.uz` comp
 **ucc-bin location** depends on architecture:
 - x86_64: `System64/ucc-bin-amd64`
 - aarch64: `SystemARM64/ucc-bin-arm64`
+
+**Important `.int` note:** In UT99 (Unreal Engine 1), `.int` files are the **English** locale. They must NOT be excluded from ISO extraction. Only actual translation extensions are excluded: `.det` `.frt` `.est` `.itt` `.nlt` `.ptt` `.rut` `.ctt` etc.
+
+#### UT99 mod installation sequence
+
+```
+Backup Entry.unr
+→ Install Bonus Packs 1-3 (BP2 → Maps/, BP1+BP3 → game root)
+→ Install HD texture pack
+→ Install Nali Weapons 3, Monster Hunt, Rocket Arena UT, Infiltration
+→ Re-apply Linux patch  ← restores UWindow.u/UMenu.u downgraded by Infiltration
+→ Restore Entry.unr     ← Infiltration overwrites with TC version needing Credits.u
+→ Normalize case dirs   ← merges lowercase 'system/', 'textures/', 'sound/', etc.
+```
+
+**Why patch re-apply:** Infiltration v2.9 ships 2002-era `UWindow.u` and `UMenu.u` that pre-date `MouseWheelUp` support added by OldUnreal. Re-applying the patch after all mods restores the correct versions.
+
+**Why Entry.unr backup/restore:** Infiltration's `Entry.unr` references `Credits.Base` (an Infiltration-only package) which is not available in the archive. The original `Entry.unr` comes from the ISO as `Entry.unr.uz` (decompressed in Step 5). The patch does **not** include `Entry.unr`, so it cannot be restored by the patch re-apply. A pre-mod backup is explicitly restored instead.
+
+**Infiltration launch:** With the base game restored, Infiltration is launched separately:
+```bash
+./System64/ut-bin-amd64 -ini=Infiltration.ini
+```
 
 ### UT2004
 
@@ -127,6 +191,7 @@ ISO → 7z extract to staging (multi-disc structure)
     → Clean up staging
     → Apply Linux patch (tar)
     → Fix MainMenuClass in UT2004.ini
+    → [optional] Install mods (see below)
 ```
 
 The UT2004 ISO contains a Windows installer with multi-disc CAB archives. The extraction process:
@@ -150,6 +215,22 @@ US_License.int → System         (archive.org ISO only)
 
 **MainMenuClass fix:** The default `UT2004.ini` references `GUI2K4.UT2K4MainMenu` which needs to be replaced with `GUI2K4.UT2K4MainMenuWS` for the widescreen-aware menu.
 
+#### UT2004 mod installation sequence
+
+```
+Install ECE Bonus Pack
+→ Install ChaosUT2 Evolution, Ballistic Weapons, Killing Floor
+→ Install ONS Bonus Map Pack → Maps/   (loose .ut2 files)
+→ Install ONS Torlan Map Pack          (explicit dir mapping)
+→ Normalize case dirs
+```
+
+**ONS Torlan special handling:** The archive has `ONS-Torlan-MapPack/{maps,music,sound,static mesh,textures}/` — directory names that don't match game dir names (`sound` ≠ `Sounds`, `static mesh` ≠ `StaticMeshes`). The install script handles this with an explicit mapping rather than the generic `install_mod_archive`.
+
+**Case normalization:** Mods may extract to lowercase or differently-named directories on Linux (e.g., `sound/`, `static mesh/`). A post-install step merges all known variants into the correct PascalCase game dirs using an explicit mapping table.
+
+**Wrong-game detection:** Each install script checks for the other games' ISOs in the source dir and prints a helpful error suggesting the correct script.
+
 ## File Checksums
 
 ### ISOs
@@ -171,21 +252,23 @@ Patch checksums are not hardcoded since they change with each release. The `SHA2
 
 ## ISO Extraction Exclusions
 
-Files excluded during extraction (Windows-only, setup, localization):
+Files excluded during extraction (Windows-only, setup, non-English localization):
 
 ### Unreal Gold
 ```
 SYSTEM/Unreal.ini  SYSTEM/User.ini  SYSTEM/*.bat  SYSTEM/*.dll  SYSTEM/*.exe
 AUTORUN.INF  AUTOPLAY.EXE  SETUP.EXE  UNINSTAL.EXE  DIRECTX7  MANUALS/Acrobat
-SYSTEMLOCALIZED  SYSTEM/*.ctt *.det *.elt *.est *.frt *.int *.itt *.nlt *.ptt *.rut
+SYSTEMLOCALIZED  SYSTEM/*.ctt *.det *.elt *.est *.frt *.itt *.nlt *.ptt *.rut
 ```
+*(Unreal Gold uses UPPERCASE dirs; `.int` is the English locale and is intentionally kept — same as UT99. The OldUnreal patch additionally provides `.int` files in `SystemLocalized/int/`, but UE1 looks for them in `System/` first.)*
 
 ### UT99
 ```
 System/UnrealTournament.ini  System/User.ini  System/*.bat *.dll *.exe
 Autorun.inf  Setup.exe  DirectX7  GameSpy  Microsoft  NetGamesUSA.com  System400
-System/*.ctt *.det *.elt *.est *.frt *.int *.itt *.nlt *.ptt *.rut
+System/*.ctt *.det *.elt *.est *.frt *.itt *.nlt *.ptt *.rut
 ```
+**Note:** `.int` is intentionally NOT excluded for UT99 — it is the English locale format in Unreal Engine 1. Excluding it would make the game unlaunchable.
 
 ### UT2004
 ```

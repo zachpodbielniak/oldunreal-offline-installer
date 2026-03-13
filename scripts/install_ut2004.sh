@@ -4,12 +4,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT_VERSION="1.0"
+SCRIPT_VERSION="1.1"
 
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=lib/download.sh
 source "${SCRIPT_DIR}/lib/download.sh"
+# shellcheck source=lib/mods.sh
+source "${SCRIPT_DIR}/lib/mods.sh"
 
 # -- Constants --
 
@@ -61,21 +63,30 @@ install_ut2004.sh v${SCRIPT_VERSION} - Install UT2004 from local archive
 
 Usage: ${0##*/} [-h|--help] [--license] -s|--source <archive_dir>
                [-d|--destination <install_dir>] [--app] [--desktop]
+               [--install-mods] [--texture-quality=le|4k]
 
 Options:
-    -h, --help          Show this help message
-    --license           Show license (AGPLv3)
-    -s, --source        Path to archive/ut2004/ directory (required)
-    -d, --destination   Install directory (default: ${DEFAULT_DEST})
-    --app               Create XDG application menu entry
-    --desktop           Create desktop shortcut
+    -h, --help               Show this help message
+    --license                Show license (AGPLv3)
+    -s, --source             Path to archive/ut2004/ directory (required)
+    -d, --destination        Install directory (default: ${DEFAULT_DEST})
+    --app                    Create XDG application menu entry
+    --desktop                Create desktop shortcut
+    --install-mods           Install mods from <source>/mods/ (requires --include-mods
+                             to have been passed to download_ut2004.sh first)
 
 Dependencies: bash, 7z or 7zz, tar, unshield
+
+Mods installed (--install-mods):
+    ECE Bonus Pack v1.0, ChaosUT2 Evolution v3.76,
+    Ballistic Weapons v2.1, Killing Floor v2.52, ONS Bonus Map Pack,
+    ONS Torlan Map Pack
 
 Examples:
     ${0##*/} -s ./archive/ut2004
     ${0##*/} -s ./archive/ut2004 -d ~/Games/UT2004
-    ${0##*/} -s ./archive/ut2004 --app --desktop
+    ${0##*/} -s ./archive/ut2004 --install-mods
+    ${0##*/} -s ./archive/ut2004 --install-mods --texture-quality=4k
 EOF
 }
 
@@ -201,6 +212,8 @@ main () {
 	local dest_dir="${DEFAULT_DEST}"
 	local create_app_entry="off"
 	local create_desktop_shortcut="off"
+	local install_mods="off"
+	local texture_quality="le"
 
 	while [[ $# -gt 0 ]]
 	do
@@ -228,6 +241,16 @@ main () {
 				;;
 			--desktop)
 				create_desktop_shortcut="on"
+				;;
+			--install-mods)
+				install_mods="on"
+				;;
+			--texture-quality=*)
+				texture_quality="${1#--texture-quality=}"
+				if [[ "${texture_quality}" != "le" ]] && [[ "${texture_quality}" != "4k" ]]
+				then
+					log_fatal "Invalid texture quality '${texture_quality}'. Use 'le' or '4k'."
+				fi
 				;;
 			*)
 				log_fatal "Unknown argument: ${1}. Use -h for help."
@@ -264,7 +287,14 @@ main () {
 	local iso_path="${source_dir}/${ISO_FILENAME}"
 	local patches_dir="${source_dir}/patches"
 
-	[[ -f "${iso_path}" ]] || log_fatal "ISO not found: ${iso_path}"
+	if [[ ! -f "${iso_path}" ]]
+	then
+		[[ -f "${source_dir}/UNREAL_GOLD.ISO" ]] && \
+			log_fatal "This looks like an Unreal Gold archive — use install_unreal.sh instead"
+		[[ -f "${source_dir}/UT_GOTY_CD1.ISO" ]] && \
+			log_fatal "This looks like a UT99 archive — use install_ut99.sh instead"
+		log_fatal "ISO not found: ${iso_path}"
+	fi
 
 	local patch_file
 	patch_file="$(find_linux_patch "${patches_dir}")" || \
@@ -274,6 +304,7 @@ main () {
 	log_info "Source:      ${source_dir}"
 	log_info "Destination: ${dest_dir}"
 	log_info "Patch:       ${patch_file##*/}"
+	[[ "${install_mods}" == "on" ]] && log_info "Mods:        enabled (texture quality: ${texture_quality})"
 	echo ""
 
 	# Verify ISO checksum (accept either primary or archive.org version)
@@ -441,13 +472,109 @@ main () {
 	fi
 	echo ""
 
-	# Step 7: Create desktop entries
+	# Step 7 (optional): Install mods
+	if [[ "${install_mods}" == "on" ]]
+	then
+		log_info "Step 7: Install mods"
+		local mods_dir="${source_dir}/mods"
+
+		if ! check_mods_downloaded "${source_dir}"
+		then
+			log_error "No mods found at ${mods_dir}"
+			log_error "Re-run download_ut2004.sh with --include-mods first"
+		else
+			# ECE Bonus Pack v1.0: Linux-native tar.bz2 from Unreal Archive
+			install_mod_archive "ECE Bonus Pack v1.0" \
+				"${mods_dir}/ut2004-ECEBonusPack.tar.bz2" "${dest_dir}"
+
+			# Gameplay mods (extract to game root)
+			install_mod_archive "ChaosUT2 Evolution v3.76" \
+				"${mods_dir}/cut_376_full_zip.zip" "${dest_dir}"
+			install_mod_archive "Ballistic Weapons v2.1" \
+				"${mods_dir}/BallisticV21_ZIP.zip" "${dest_dir}"
+			install_mod_archive "Killing Floor v2.52" \
+				"${mods_dir}/KillingFloor252.zip" "${dest_dir}"
+
+			# ONS Bonus has loose .ut2 files — extract directly into Maps/
+			# ONS Torlan has wrapper dir (ONS-Torlan-MapPack/maps/*.ut2); extract to
+			# staging manually so we can pull the inner maps/ contents into Maps/
+			install_mod_archive "ONS Bonus Map Pack" \
+				"${mods_dir}/UT2004-ONSBonusMapPack.zip" "${dest_dir}/Maps"
+
+			local torlan_archive="${mods_dir}/onstorlanmappack.zip"
+			if [[ -f "${torlan_archive}" ]]
+			then
+				log_step "Installing mod: ONS Torlan Map Pack"
+				local torlan_staging
+				torlan_staging="$(mktemp -d)"
+				if extract_mod_archive "${torlan_archive}" "${torlan_staging}"
+				then
+					# Archive layout: ONS-Torlan-MapPack/{maps,music,sound,static mesh,textures}/
+					# Map each subdir to the correct game directory (case + name differ from game dirs)
+					local torlan_root="${torlan_staging}/ONS-Torlan-MapPack"
+					local torlan_map
+					declare -A torlan_dir_map=(
+						["maps"]="Maps"
+						["music"]="Music"
+						["sound"]="Sounds"
+						["static mesh"]="StaticMeshes"
+						["textures"]="Textures"
+					)
+					for torlan_map in "${!torlan_dir_map[@]}"
+					do
+						local torlan_src="${torlan_root}/${torlan_map}"
+						local torlan_dst="${dest_dir}/${torlan_dir_map[${torlan_map}]}"
+						if [[ -d "${torlan_src}" ]]
+						then
+							ensure_dir "${torlan_dst}"
+							cp -rf "${torlan_src}/." "${torlan_dst}/"
+						fi
+					done
+					log_success "Installed: ONS Torlan Map Pack"
+				else
+					log_error "Failed to extract ONS Torlan Map Pack — skipping"
+				fi
+				rm -rf "${torlan_staging}"
+			else
+				log_error "Mod not downloaded, skipping: ONS Torlan Map Pack"
+			fi
+
+			# Normalize any incorrectly-cased game dirs left by mod installs.
+			# Maps each known variant (lowercase, singular, spaced) to the canonical name.
+			local _src _dst
+			declare -A _case_map=(
+				["maps"]="Maps"
+				["textures"]="Textures"
+				["sounds"]="Sounds"
+				["sound"]="Sounds"
+				["music"]="Music"
+				["animations"]="Animations"
+				["staticmeshes"]="StaticMeshes"
+				["static mesh"]="StaticMeshes"
+				["staticmesh"]="StaticMeshes"
+				["system"]="System"
+			)
+			for _src in "${!_case_map[@]}"
+			do
+				_dst="${dest_dir}/${_case_map[${_src}]}"
+				if [[ -d "${dest_dir}/${_src}" ]] && [[ "${dest_dir}/${_src}" != "${_dst}" ]]
+				then
+					ensure_dir "${_dst}"
+					cp -rf "${dest_dir}/${_src}/." "${_dst}/"
+					rm -rf "${dest_dir}/${_src}"
+				fi
+			done
+		fi
+		echo ""
+	fi
+
+	# Step 7/8: Create desktop entries
 	local bin_path="${dest_dir}/System/UT2004"
 	local icon_path="${dest_dir}/Help/Unreal.ico"
 
 	if [[ "${create_app_entry}" == "on" ]]
 	then
-		log_info "Step 7a: Create application menu entry"
+		log_info "Step 8a: Create application menu entry"
 		create_desktop_entry \
 			"${XDG_DATA_HOME:-${HOME}/.local/share}/applications/OldUnreal-UT2004.desktop" \
 			"Unreal Tournament 2004" \
@@ -459,7 +586,7 @@ main () {
 
 	if [[ "${create_desktop_shortcut}" == "on" ]]
 	then
-		log_info "Step 7b: Create desktop shortcut"
+		log_info "Step 8b: Create desktop shortcut"
 		local desktop_dir
 		desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || echo "${HOME}/Desktop")"
 		if [[ -d "${desktop_dir}" ]]

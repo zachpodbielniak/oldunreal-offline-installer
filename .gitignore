@@ -1,5 +1,6 @@
 # Downloaded archive files (large binaries, not for version control)
 archive/
+install/
 
 # Editor swap/backup files
 *.swp
