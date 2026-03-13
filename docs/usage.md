@@ -66,7 +66,7 @@ Each game has its own download script with the same interface:
 - `utbonuspack4-zip.7z` — Bonus Pack 4 (10.7 MB)
 - `patches/` — Per-architecture Linux patches (amd64, arm64, x86) and Windows patch from [OldUnreal/UnrealTournamentPatches](https://github.com/OldUnreal/UnrealTournamentPatches/releases)
 - `patch_metadata.json` — Raw GitHub releases API response
-- `mods/` *(--include-mods)* — Bonus Packs 1-3, HD Textures 4K v3.5.1, Nali Weapons 3, Monster Hunt v613, Rocket Arena UT 1.60, Infiltration v2.9
+- `mods/` *(--include-mods)* — Bonus Packs 1-3, HD Textures 4K v3.5.1, Nali Weapons 3, Monster Hunt v613, Rocket Arena UT 1.60, Infiltration v2.9, ChaosUT v1.1, Thievery UT v1.7.5
 
 #### UT2004 (`download_ut2004.sh`)
 - `UT2004.ISO` — Game disc image (~2.8 GB)
@@ -177,7 +177,7 @@ All install scripts share these options:
 5. Decompresses `.uz` map files using `ucc-bin` (provided by the patch)
 6. Applies Cybrosis map fix (`DM-Cybrosis][.unr` copied to `DOM-Cybrosis][.unr`)
 7. Cleans up non-English localization files
-8. *(--install-mods)* Installs Bonus Packs 1-3, HD textures, Nali Weapons 3, Monster Hunt, Rocket Arena UT, Infiltration; then re-applies patch and restores `Entry.unr`
+8. *(--install-mods)* Installs Bonus Packs 1-3, HD textures, Nali Weapons 3, Monster Hunt, Rocket Arena UT, Infiltration, ChaosUT v1.1, Thievery UT v1.7.5; then re-applies patch and restores `Entry.unr`
 9. Optionally creates desktop/app entries
 
 **Texture quality option:** `--texture-quality=4k` (default: `4k`; no LE edition exists at any scriptable URL)
@@ -187,6 +187,8 @@ All install scripts share these options:
 ./System64/ut-bin-amd64 -ini=Infiltration.ini
 ```
 The base game launches normally without this flag. Both coexist in the same install.
+
+**Thievery UT note:** Thievery UT v1.7.5 is a total conversion mod distributed as an InnoSetup `.exe`. Installation requires `innoextract` (or `7z` as a fallback). After installation it is accessible by selecting it from the UT99 main menu or running with its own ini.
 
 **Example:**
 

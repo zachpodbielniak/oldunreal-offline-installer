@@ -153,6 +153,18 @@ Infiltration ships a 2002-era `UWindow.u` that pre-dates mouse wheel support add
 
 **Fix:** Re-run the installer. The install script re-applies the Linux patch after all mods to restore `UWindow.u` and `UMenu.u`.
 
+### Thievery UT v1.7.5 requires innoextract (UT99)
+
+Thievery UT is distributed as an InnoSetup `.exe`. The install script uses `innoextract` to extract it; if unavailable it falls back to `7z`.
+
+```bash
+# Fedora
+dnf install innoextract
+```
+
+If neither tool can extract the `.exe`, the mod is skipped with an error. All other mods still install normally.
+
+
 ### Mod files installed to wrong directory (UT99/UT2004)
 
 Some mod archives use lowercase directory names (`system/`, `textures/`, `sound/`) or non-standard names (`static mesh/`). On Linux these are distinct from the game's PascalCase dirs (`System/`, `Textures/`, `Sounds/`).

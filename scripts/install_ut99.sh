@@ -77,7 +77,8 @@ Mod dependencies: innoextract (optional), p7zip-plugins (for .rar mod archives)
 
 Mods installed (--install-mods):
     Official Bonus Packs 1-3, HD Textures (le or 4k), Nali Weapons 3,
-    Monster Hunt v613, Rocket Arena UT 1.60, Infiltration v2.9
+    Monster Hunt v613, Rocket Arena UT 1.60, Infiltration v2.9,
+    ChaosUT v1.1, Thievery UT v1.7.5
 
 Examples:
     ${0##*/} -s ./archive/ut99
@@ -483,6 +484,22 @@ main () {
 			install_mod_archive "Monster Hunt v613" "${mods_dir}/MonsterHunt613.zip" "${dest_dir}"
 			install_mod_archive "Rocket Arena UT 1.60" "${mods_dir}/RocketArenaUT160_Raw.zip" "${dest_dir}"
 			install_mod_archive "Infiltration v2.9" "${mods_dir}/INF29man_full.zip" "${dest_dir}"
+
+			# ChaosUT v1.1
+			if [[ -f "${mods_dir}/chaosut_v1-1_full_nonumod.zip" ]]
+			then
+				install_mod_archive "ChaosUT v1.1" "${mods_dir}/chaosut_v1-1_full_nonumod.zip" "${dest_dir}"
+			else
+				log_step "ChaosUT v1.1 not downloaded — skipping (re-run download_ut99.sh --include-mods)"
+			fi
+
+			# Thievery UT v1.7.5 (.exe — requires innoextract)
+			if [[ -f "${mods_dir}/ThieveryUT_-_1.7.5.exe" ]]
+			then
+				install_mod_archive "Thievery UT v1.7.5" "${mods_dir}/ThieveryUT_-_1.7.5.exe" "${dest_dir}"
+			else
+				log_step "Thievery UT v1.7.5 not downloaded — skipping (re-run download_ut99.sh --include-mods)"
+			fi
 
 			# Re-apply the patch to restore any core .u files that old mods (e.g.
 			# Infiltration ships 2002-era UWindow.u/UMenu.u) may have downgraded.

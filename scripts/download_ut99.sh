@@ -107,6 +107,23 @@ INF_MIRRORS=(
 	"https://unreal-archive-files-na.s3.ca-east-tor.io.cloud.ovh.net/gametypes/Unreal%20Tournament/infiltration/INF29man_full.zip"
 )
 
+# ChaosUT v1.1 Full (non-UMOD) — Unreal Archive CDN
+# Download page: https://unrealarchive.org/unreal-tournament/mods/chaos-ut/
+CHAOSUT_FILENAME="chaosut_v1-1_full_nonumod.zip"
+CHAOSUT_MIRRORS=(
+	"https://unreal-archive-files-eu.s3.de.io.cloud.ovh.net/gametypes/Unreal%20Tournament/chaosut/chaosut_v1-1_full_nonumod.zip"
+	"https://unreal-archive-files-na.s3.ca-east-tor.io.cloud.ovh.net/gametypes/Unreal%20Tournament/chaosut/chaosut_v1-1_full_nonumod.zip"
+)
+
+# Thievery UT v1.7.5 (InnoSetup .exe) — Unreal Archive CDN
+# Asymmetric multiplayer stealth mod (guards vs thieves). Requires innoextract to install.
+# Download page: https://unrealarchive.org/unreal-tournament/mods/thievery/
+THIEVERY_FILENAME="ThieveryUT_-_1.7.5.exe"
+THIEVERY_MIRRORS=(
+	"https://unreal-archive-files-eu.s3.de.io.cloud.ovh.net/gametypes/Unreal%20Tournament/thieveryut/ThieveryUT_-_1.7.5.exe"
+	"https://unreal-archive-files-na.s3.ca-east-tor.io.cloud.ovh.net/gametypes/Unreal%20Tournament/thieveryut/ThieveryUT_-_1.7.5.exe"
+)
+
 # -- Usage --
 
 print_help () {
@@ -133,6 +150,8 @@ Mods downloaded (--include-mods):
     Monster Hunt v613 (9 MB)        GitHub / Unreal Archive CDN
     Rocket Arena UT 1.60 (20 MB)    Unreal Archive CDN
     Infiltration 2.9 (405 MB)       Unreal Archive CDN
+    ChaosUT v1.1 (34 MB)            Unreal Archive CDN
+    Thievery UT v1.7.5 (203 MB)     Unreal Archive CDN (innoextract needed to install)
 
 Notes:
     Only the 4K edition of HD textures is available as a scriptable download.
@@ -227,6 +246,20 @@ download_ut99_mods () {
 	download_mod_best_effort "Infiltration v2.9 Full" \
 		"${mods_dir}/${INF_FILENAME}" \
 		"${INF_MIRRORS[@]}"
+	echo ""
+
+	# ChaosUT v1.1
+	log_info "Mods: Downloading ChaosUT v1.1"
+	download_mod_best_effort "ChaosUT v1.1" \
+		"${mods_dir}/${CHAOSUT_FILENAME}" \
+		"${CHAOSUT_MIRRORS[@]}"
+	echo ""
+
+	# Thievery UT v1.7.5
+	log_info "Mods: Downloading Thievery UT v1.7.5"
+	download_mod_best_effort "Thievery UT v1.7.5" \
+		"${mods_dir}/${THIEVERY_FILENAME}" \
+		"${THIEVERY_MIRRORS[@]}"
 	echo ""
 }
 
