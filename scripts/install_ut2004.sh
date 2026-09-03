@@ -62,7 +62,7 @@ print_help () {
 install_ut2004.sh v${SCRIPT_VERSION} - Install UT2004 from local archive
 
 Usage: ${0##*/} [-h|--help] [--license] -s|--source <archive_dir>
-               [-d|--destination <install_dir>] [--app] [--desktop]
+               [-d|--destination <install_dir>] [--no-app] [--desktop]
                [--install-mods] [--texture-quality=le|4k]
 
 Options:
@@ -70,8 +70,9 @@ Options:
     --license                Show license (AGPLv3)
     -s, --source             Path to archive/ut2004/ directory (required)
     -d, --destination        Install directory (default: ${DEFAULT_DEST})
-    --app                    Create XDG application menu entry
-    --desktop                Create desktop shortcut
+    --app                    Create XDG application menu entry (default)
+    --no-app                 Skip the application menu entry
+    --desktop                Also drop a shortcut on the desktop
     --install-mods           Install mods from <source>/mods/ (requires --include-mods
                              to have been passed to download_ut2004.sh first)
 
@@ -210,7 +211,7 @@ detect_7z_snl_flag () {
 main () {
 	local source_dir=""
 	local dest_dir="${DEFAULT_DEST}"
-	local create_app_entry="off"
+	local create_app_entry="on"
 	local create_desktop_shortcut="off"
 	local install_mods="off"
 	local texture_quality="le"
@@ -238,6 +239,9 @@ main () {
 				;;
 			--app)
 				create_app_entry="on"
+				;;
+			--no-app)
+				create_app_entry="off"
 				;;
 			--desktop)
 				create_desktop_shortcut="on"
@@ -569,18 +573,38 @@ main () {
 	fi
 
 	# Step 7/8: Create desktop entries
-	local bin_path="${dest_dir}/System/UT2004"
-	local icon_path="${dest_dir}/Help/Unreal.ico"
+	# The game binary keeps its name across architectures; only the System
+	# directory changes.
+	local sys_suffix=""
+	case "$(detect_arch)" in
+		aarch64) sys_suffix="ARM64" ;;
+	esac
+	local bin_path="${dest_dir}/System${sys_suffix}/UT2004"
+
+	if [[ "${create_app_entry}" == "on" ]] || [[ "${create_desktop_shortcut}" == "on" ]]
+	then
+		# Help/Unreal.ico holds the UT2004 logo in several sizes and colour
+		# depths; the best frame is picked and themed by resolve_desktop_icon.
+		local icon=""
+		icon="$(resolve_desktop_icon "OldUnreal-UT2004" \
+			"${dest_dir}/Help/Unreal.ico" \
+			"${dest_dir}/Help/UT2004Logo.bmp")" || {
+			log_error "No icon artwork found under ${dest_dir}/Help; entry will use the system default"
+			icon=""
+		}
+	fi
 
 	if [[ "${create_app_entry}" == "on" ]]
 	then
 		log_info "Step 8a: Create application menu entry"
 		create_desktop_entry \
-			"${XDG_DATA_HOME:-${HOME}/.local/share}/applications/OldUnreal-UT2004.desktop" \
-			"Unreal Tournament 2004" \
-			"${bin_path}" \
-			"${icon_path}" \
-			"UT2004;UT2K4;"
+			--file "$(xdg_applications_dir)/OldUnreal-UT2004.desktop" \
+			--name "Unreal Tournament 2004" \
+			--comment "Arena first-person shooter, OldUnreal edition" \
+			--exec "${bin_path}" \
+			--icon "${icon}" \
+			--keywords "UT2004;UT2K4;Unreal;" \
+			--wmclass "UT2004"
 		echo ""
 	fi
 
@@ -588,17 +612,19 @@ main () {
 	then
 		log_info "Step 8b: Create desktop shortcut"
 		local desktop_dir
-		desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || echo "${HOME}/Desktop")"
+		desktop_dir="$(xdg_desktop_dir)"
 		if [[ -d "${desktop_dir}" ]]
 		then
 			create_desktop_entry \
-				"${desktop_dir}/UT2004.desktop" \
-				"Unreal Tournament 2004" \
-				"${bin_path}" \
-				"${icon_path}" \
-				"UT2004;UT2K4;"
+				--file "${desktop_dir}/UT2004.desktop" \
+				--name "Unreal Tournament 2004" \
+				--comment "Arena first-person shooter, OldUnreal edition" \
+				--exec "${bin_path}" \
+				--icon "${icon}" \
+				--keywords "UT2004;UT2K4;Unreal;" \
+				--wmclass "UT2004"
 		else
-			log_step "Desktop directory not found, skipping"
+			log_step "No desktop directory at ${desktop_dir}, skipping"
 		fi
 		echo ""
 	fi

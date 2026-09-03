@@ -64,7 +64,7 @@ print_help () {
 install_unreal.sh v${SCRIPT_VERSION} - Install Unreal Gold from local archive
 
 Usage: ${0##*/} [-h|--help] [--license] -s|--source <archive_dir>
-               [-d|--destination <install_dir>] [--app] [--desktop]
+               [-d|--destination <install_dir>] [--no-app] [--desktop]
                [--install-mods] [--texture-quality=le|4k]
 
 Options:
@@ -72,8 +72,9 @@ Options:
     --license                Show license (AGPLv3)
     -s, --source             Path to archive/unreal_gold/ directory (required)
     -d, --destination        Install directory (default: ${DEFAULT_DEST})
-    --app                    Create XDG application menu entry
-    --desktop                Create desktop shortcut
+    --app                    Create XDG application menu entry (default)
+    --no-app                 Skip the application menu entry
+    --desktop                Also drop a shortcut on the desktop
     --install-mods           Install mods from <source>/mods/ (requires --include-mods
                              to have been passed to download_unreal.sh first)
     --texture-quality=le|4k  HD texture quality to install (default: 4k)
@@ -151,7 +152,7 @@ detect_7z_snl_flag () {
 main () {
 	local source_dir=""
 	local dest_dir="${DEFAULT_DEST}"
-	local create_app_entry="off"
+	local create_app_entry="on"
 	local create_desktop_shortcut="off"
 	local install_mods="off"
 	local texture_quality="4k"
@@ -179,6 +180,9 @@ main () {
 				;;
 			--app)
 				create_app_entry="on"
+				;;
+			--no-app)
+				create_app_entry="off"
 				;;
 			--desktop)
 				create_desktop_shortcut="on"
@@ -387,16 +391,30 @@ main () {
 	fi
 
 	# Step 6/7: Create desktop entries
-	local icon_path="${dest_dir}/Help/Unreal.ico"
+	if [[ "${create_app_entry}" == "on" ]] || [[ "${create_desktop_shortcut}" == "on" ]]
+	then
+		# The Unreal Gold plate logo names the game; Unreal.ico is the generic
+		# engine icon, kept only as a fallback.
+		local icon=""
+		icon="$(resolve_desktop_icon "OldUnreal-UnrealGold" \
+			"${dest_dir}/Help/Logo.bmp" \
+			"${dest_dir}/Help/Unreal.ico")" || {
+			log_error "No icon artwork found under ${dest_dir}/Help; entry will use the system default"
+			icon=""
+		}
+	fi
 
 	if [[ "${create_app_entry}" == "on" ]]
 	then
 		log_info "Step 7a: Create application menu entry"
 		create_desktop_entry \
-			"${XDG_DATA_HOME:-${HOME}/.local/share}/applications/OldUnreal-UnrealGold.desktop" \
-			"Unreal Gold" \
-			"${bin_path}" \
-			"${icon_path}"
+			--file "$(xdg_applications_dir)/OldUnreal-UnrealGold.desktop" \
+			--name "Unreal Gold" \
+			--comment "Single-player first-person shooter, OldUnreal edition" \
+			--exec "${bin_path}" \
+			--icon "${icon}" \
+			--keywords "Unreal;Unreal Gold;" \
+			--wmclass "unreal-bin${bin_suffix}"
 		echo ""
 	fi
 
@@ -404,16 +422,19 @@ main () {
 	then
 		log_info "Step 7b: Create desktop shortcut"
 		local desktop_dir
-		desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || echo "${HOME}/Desktop")"
+		desktop_dir="$(xdg_desktop_dir)"
 		if [[ -d "${desktop_dir}" ]]
 		then
 			create_desktop_entry \
-				"${desktop_dir}/UnrealGold.desktop" \
-				"Unreal Gold" \
-				"${bin_path}" \
-				"${icon_path}"
+				--file "${desktop_dir}/UnrealGold.desktop" \
+				--name "Unreal Gold" \
+				--comment "Single-player first-person shooter, OldUnreal edition" \
+				--exec "${bin_path}" \
+				--icon "${icon}" \
+				--keywords "Unreal;Unreal Gold;" \
+				--wmclass "unreal-bin${bin_suffix}"
 		else
-			log_step "Desktop directory not found, skipping"
+			log_step "No desktop directory at ${desktop_dir}, skipping"
 		fi
 		echo ""
 	fi

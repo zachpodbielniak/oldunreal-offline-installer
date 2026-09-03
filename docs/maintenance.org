@@ -155,6 +155,62 @@ localization cleanup):
 ./scripts/install_unreal.sh -s ./archive/unreal_gold
 #+end_src
 
+** No application menu entry after installing
+
+Installs before this behaviour changed only created the entry when ~--app~ was
+passed; it is now created by default (use ~--no-app~ to opt out). Re-running the
+installer is the simplest fix, but the entry can also be created on its own
+against an existing install:
+
+#+begin_src bash
+source scripts/lib/common.sh
+
+DEST=~/.local/share/OldUnreal/UT2004
+ICON="$(resolve_desktop_icon "OldUnreal-UT2004" "${DEST}/Help/Unreal.ico")"
+
+create_desktop_entry \
+    --file "$(xdg_applications_dir)/OldUnreal-UT2004.desktop" \
+    --name "Unreal Tournament 2004" \
+    --exec "${DEST}/System/UT2004" \
+    --icon "${ICON}" \
+    --wmclass "UT2004"
+#+end_src
+
+If the entry exists but the menu doesn't show it, refresh the database:
+
+#+begin_src bash
+update-desktop-database ~/.local/share/applications
+#+end_src
+
+** Desktop shortcut does nothing when double-clicked
+
+A ~.desktop~ file in the desktop directory has to be executable, and GNOME also
+requires it to be marked trusted. The installer does both; for a file created by
+hand:
+
+#+begin_src bash
+chmod +x ~/Desktop/UT2004.desktop
+gio set ~/Desktop/UT2004.desktop metadata::trusted true
+#+end_src
+
+Note that GNOME does not render desktop icons at all without an extension such
+as Desktop Icons NG, so ~--desktop~ has no visible effect on a stock GNOME
+session — use the application menu entry instead.
+
+** Desktop entry shows a generic or blurry icon
+
+The themed icons are rendered by ImageMagick. Without it, ~Icon=~ falls back to
+the game's ~.ico~ path, which some desktop environments cannot load. Install
+ImageMagick and re-run the installer:
+
+#+begin_src bash
+sudo dnf install ImageMagick   # or: apt install imagemagick
+#+end_src
+
+Rendered icons land in ~$XDG_DATA_HOME/icons/hicolor/<size>x<size>/apps/~. Only
+sizes the source artwork can fill without upscaling are written, so a 48x48
+~.ico~ produces 48x48 and 32x32 icons and nothing larger.
+
 ** 7z version compatibility
 
 The scripts detect the 7z version and use the appropriate symlink flag:
@@ -344,6 +400,7 @@ sudo dnf install p7zip curl jq unshield
 # Mod extras (optional)
 sudo dnf install p7zip-plugins   # for .rar archives (Nali Weapons 3)
 sudo dnf install innoextract     # for InnoSetup .exe mods (not currently needed)
+sudo dnf install ImageMagick     # for scalable desktop entry icons
 #+end_src
 
 ** Debian / Ubuntu
@@ -355,6 +412,7 @@ sudo apt install p7zip-full curl jq unshield
 # Mod extras (optional)
 sudo apt install p7zip-rar        # for .rar archives
 sudo apt install innoextract      # for InnoSetup .exe mods
+sudo apt install imagemagick      # for scalable desktop entry icons
 #+end_src
 
 ** Arch Linux
@@ -366,6 +424,7 @@ sudo pacman -S p7zip curl jq unshield
 # Mod extras (optional)
 sudo pacman -S p7zip              # includes RAR support
 sudo pacman -S innoextract
+sudo pacman -S imagemagick        # for scalable desktop entry icons
 #+end_src
 
 ** openSUSE
@@ -380,3 +439,6 @@ pre-compiled binary in ~archive/ut2004/deps/~ is used automatically.
 
 ~p7zip-plugins~ / ~p7zip-rar~ is only needed if installing UT99 mods that
 include ~.rar~ archives (currently Nali Weapons 3).
+
+ImageMagick is optional. Without it the desktop entries still work, but their
+~Icon=~ points straight at the game's Windows ~.ico~ instead of a themed PNG.

@@ -58,7 +58,7 @@ print_help () {
 install_ut99.sh v${SCRIPT_VERSION} - Install UT99 from local archive
 
 Usage: ${0##*/} [-h|--help] [--license] -s|--source <archive_dir>
-               [-d|--destination <install_dir>] [--app] [--desktop]
+               [-d|--destination <install_dir>] [--no-app] [--desktop]
                [--install-mods] [--texture-quality=le|4k]
 
 Options:
@@ -66,8 +66,9 @@ Options:
     --license                Show license (AGPLv3)
     -s, --source             Path to archive/ut99/ directory (required)
     -d, --destination        Install directory (default: ${DEFAULT_DEST})
-    --app                    Create XDG application menu entry
-    --desktop                Create desktop shortcut
+    --app                    Create XDG application menu entry (default)
+    --no-app                 Skip the application menu entry
+    --desktop                Also drop a shortcut on the desktop
     --install-mods           Install mods from <source>/mods/ (requires --include-mods
                              to have been passed to download_ut99.sh first)
     --texture-quality=le|4k  HD texture quality to install (default: 4k)
@@ -202,7 +203,7 @@ get_arch_binary_suffix () {
 main () {
 	local source_dir=""
 	local dest_dir="${DEFAULT_DEST}"
-	local create_app_entry="off"
+	local create_app_entry="on"
 	local create_desktop_shortcut="off"
 	local install_mods="off"
 	local texture_quality="4k"
@@ -230,6 +231,9 @@ main () {
 				;;
 			--app)
 				create_app_entry="on"
+				;;
+			--no-app)
+				create_app_entry="off"
 				;;
 			--desktop)
 				create_desktop_shortcut="on"
@@ -545,17 +549,31 @@ main () {
 
 	# Step 8/9: Create desktop entries
 	local bin_path="${dest_dir}/System${sys_suffix}/ut-bin${bin_suffix}"
-	local icon_path="${dest_dir}/Help/Unreal.ico"
+
+	if [[ "${create_app_entry}" == "on" ]] || [[ "${create_desktop_shortcut}" == "on" ]]
+	then
+		# The Unreal Tournament plate logo names the game; Unreal.ico is the
+		# generic engine icon, kept only as a fallback.
+		local icon=""
+		icon="$(resolve_desktop_icon "OldUnreal-UnrealTournament" \
+			"${dest_dir}/Help/UnrealTournamentLogo.bmp" \
+			"${dest_dir}/Help/Unreal.ico")" || {
+			log_error "No icon artwork found under ${dest_dir}/Help; entry will use the system default"
+			icon=""
+		}
+	fi
 
 	if [[ "${create_app_entry}" == "on" ]]
 	then
 		log_info "Step 9a: Create application menu entry"
 		create_desktop_entry \
-			"${XDG_DATA_HOME:-${HOME}/.local/share}/applications/OldUnreal-UT99.desktop" \
-			"Unreal Tournament: GOTY" \
-			"${bin_path}" \
-			"${icon_path}" \
-			"UT;UT99;Unreal Tournament 1999;"
+			--file "$(xdg_applications_dir)/OldUnreal-UT99.desktop" \
+			--name "Unreal Tournament: GOTY" \
+			--comment "Arena first-person shooter, OldUnreal edition" \
+			--exec "${bin_path}" \
+			--icon "${icon}" \
+			--keywords "UT;UT99;Unreal Tournament 1999;" \
+			--wmclass "ut-bin${bin_suffix}"
 		echo ""
 	fi
 
@@ -563,17 +581,19 @@ main () {
 	then
 		log_info "Step 9b: Create desktop shortcut"
 		local desktop_dir
-		desktop_dir="$(xdg-user-dir DESKTOP 2>/dev/null || echo "${HOME}/Desktop")"
+		desktop_dir="$(xdg_desktop_dir)"
 		if [[ -d "${desktop_dir}" ]]
 		then
 			create_desktop_entry \
-				"${desktop_dir}/UnrealTournament.desktop" \
-				"Unreal Tournament: GOTY" \
-				"${bin_path}" \
-				"${icon_path}" \
-				"UT;UT99;Unreal Tournament 1999;"
+				--file "${desktop_dir}/UnrealTournament.desktop" \
+				--name "Unreal Tournament: GOTY" \
+				--comment "Arena first-person shooter, OldUnreal edition" \
+				--exec "${bin_path}" \
+				--icon "${icon}" \
+				--keywords "UT;UT99;Unreal Tournament 1999;" \
+				--wmclass "ut-bin${bin_suffix}"
 		else
-			log_step "Desktop directory not found, skipping"
+			log_step "No desktop directory at ${desktop_dir}, skipping"
 		fi
 		echo ""
 	fi

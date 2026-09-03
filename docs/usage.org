@@ -134,15 +134,24 @@ UT2004).
 
 All install scripts share these options:
 
-| Option                | Description                               |
-|-----------------------+-------------------------------------------|
-| ~-h~, ~--help~        | Show help                                 |
-| ~--license~           | Show AGPLv3 license                       |
-| ~-s~, ~--source~      | Path to archive directory (*required*)    |
-| ~-d~, ~--destination~ | Install directory (game-specific default) |
-| ~--app~               | Create XDG application menu entry         |
-| ~--desktop~           | Create desktop shortcut                   |
-| ~--install-mods~      | Install mods from ~<source>/mods/~        |
+| Option                | Description                                 |
+|-----------------------+---------------------------------------------|
+| ~-h~, ~--help~        | Show help                                   |
+| ~--license~           | Show AGPLv3 license                         |
+| ~-s~, ~--source~      | Path to archive directory (*required*)      |
+| ~-d~, ~--destination~ | Install directory (game-specific default)   |
+| ~--app~               | Create XDG application menu entry (default) |
+| ~--no-app~            | Skip the application menu entry             |
+| ~--desktop~           | Also drop a shortcut on the desktop         |
+| ~--install-mods~      | Install mods from ~<source>/mods/~          |
+
+*Desktop entries:* An application menu entry is written to
+~$XDG_DATA_HOME/applications/~ on every install; pass ~--no-app~ to skip it.
+The game's own artwork is rendered into the hicolor icon theme as
+~OldUnreal-<game>.png~ at every standard size it can fill, so the launcher icon
+scales properly. That rendering needs ImageMagick (~magick~ or ~convert~);
+without it the entry points at the game's ~.ico~ file directly, which most
+desktop environments still display.
 
 *Wrong-game detection:* If you pass the wrong archive directory (e.g.,
 ~./archive/ut99~ to ~install_unreal.sh~), the script detects the mismatch from
@@ -151,7 +160,7 @@ the ISO filename and tells you which script to use instead.
 ** install_unreal.sh
 
 #+begin_src bash
-./scripts/install_unreal.sh -s <archive_dir> [-d <install_dir>] [--app] [--desktop]
+./scripts/install_unreal.sh -s <archive_dir> [-d <install_dir>] [--no-app] [--desktop]
                              [--install-mods] [--texture-quality=le|4k]
 #+end_src
 
@@ -168,7 +177,7 @@ the ISO filename and tells you which script to use instead.
 4. Applies the latest Linux patch
 5. Cleans up localization files
 6. /(--install-mods)/ Installs HD texture pack at selected quality
-7. Optionally creates desktop/app entries
+7. Creates the application menu entry, and a desktop shortcut with ~--desktop~
 
 *Texture quality option:* ~--texture-quality=4k~ (default: ~4k~; no LE edition
 exists at any scriptable URL)
@@ -176,14 +185,14 @@ exists at any scriptable URL)
 *Example:*
 
 #+begin_src bash
-./scripts/install_unreal.sh -s ./archive/unreal_gold -d ~/Games/UnrealGold --app
+./scripts/install_unreal.sh -s ./archive/unreal_gold -d ~/Games/UnrealGold
 ./scripts/install_unreal.sh -s ./archive/unreal_gold --install-mods
 #+end_src
 
 ** install_ut99.sh
 
 #+begin_src bash
-./scripts/install_ut99.sh -s <archive_dir> [-d <install_dir>] [--app] [--desktop]
+./scripts/install_ut99.sh -s <archive_dir> [-d <install_dir>] [--no-app] [--desktop]
                            [--install-mods] [--texture-quality=le|4k]
 #+end_src
 
@@ -206,7 +215,7 @@ exists at any scriptable URL)
 8. /(--install-mods)/ Installs Bonus Packs 1-3, HD textures, Nali Weapons 3,
    Monster Hunt, Rocket Arena UT, Infiltration, ChaosUT v1.1, Thievery UT
    v1.7.5; then re-applies patch and restores ~Entry.unr~
-9. Optionally creates desktop/app entries
+9. Creates the application menu entry, and a desktop shortcut with ~--desktop~
 
 *Texture quality option:* ~--texture-quality=4k~ (default: ~4k~; no LE edition
 exists at any scriptable URL)
@@ -229,14 +238,14 @@ main menu or running with its own ini.
 *Example:*
 
 #+begin_src bash
-./scripts/install_ut99.sh -s ./archive/ut99 -d ~/Games/UT99 --app --desktop
+./scripts/install_ut99.sh -s ./archive/ut99 -d ~/Games/UT99 --desktop
 ./scripts/install_ut99.sh -s ./archive/ut99 --install-mods --texture-quality=4k
 #+end_src
 
 ** install_ut2004.sh
 
 #+begin_src bash
-./scripts/install_ut2004.sh -s <archive_dir> [-d <install_dir>] [--app] [--desktop]
+./scripts/install_ut2004.sh -s <archive_dir> [-d <install_dir>] [--no-app] [--desktop]
                              [--install-mods]
 #+end_src
 
@@ -259,7 +268,7 @@ main menu or running with its own ini.
    ~UT2K4MainMenuWS~)
 10. /(--install-mods)/ Installs ECE Bonus Pack, ChaosUT2, Ballistic Weapons,
     Killing Floor, ONS map packs
-11. Optionally creates desktop/app entries
+11. Creates the application menu entry, and a desktop shortcut with ~--desktop~
 
 *Mods installed (--install-mods):*
 
@@ -275,7 +284,7 @@ main menu or running with its own ini.
 *Example:*
 
 #+begin_src bash
-./scripts/install_ut2004.sh -s ./archive/ut2004 -d ~/Games/UT2004 --app
+./scripts/install_ut2004.sh -s ./archive/ut2004 -d ~/Games/UT2004
 ./scripts/install_ut2004.sh -s ./archive/ut2004 --install-mods
 #+end_src
 
@@ -311,7 +320,7 @@ rsync -av ./archive/ /mnt/backup/oldunreal-archive/
 
 #+begin_src bash
 # From the archive (no network needed)
-./scripts/install_ut99.sh -s ./archive/ut99 --app
+./scripts/install_ut99.sh -s ./archive/ut99
 
 # From a backup
 ./scripts/install_ut99.sh -s /mnt/backup/oldunreal-archive/ut99 -d ~/Games/UT99

@@ -24,6 +24,12 @@ General-purpose utilities:
 - *User interaction:* ~prompt_yesno~ (yes/no prompt, returns 0/1)
 - *Architecture:* ~detect_arch~ (returns ~x86_64~ or ~aarch64~), ~detect_7z~
   (finds ~7z~ or ~7zz~)
+- *XDG paths:* ~xdg_data_home~, ~xdg_applications_dir~, ~xdg_desktop_dir~ (the
+  last rejects the ~$HOME~ answer ~xdg-user-dir~ gives when the desktop
+  directory is disabled)
+- *Icons:* ~detect_magick~ (ImageMagick v7 or v6), ~install_game_icon~ (renders
+  artwork into the hicolor icon theme), ~resolve_desktop_icon~ (first existing
+  candidate wins)
 - *XDG:* ~create_desktop_entry~ (writes ~.desktop~ files for app menus and
   desktop shortcuts)
 - *License:* ~print_license~ (AGPLv3 text)
@@ -94,6 +100,60 @@ This handles:
   root
 - Mixed archives: ~ChaosUT2/~ (unknown, unwrapped) + ~System/~ (known, kept) in
   same archive
+
+* Desktop Entries and Icons
+
+Every install writes an application menu entry to
+~$XDG_DATA_HOME/applications/OldUnreal-<game>.desktop~ unless ~--no-app~ is
+passed; ~--desktop~ additionally drops a shortcut in the user's desktop
+directory.
+
+** Icon rendering
+
+The games ship Windows artwork, which the icon pipeline turns into a themed
+icon at ~$XDG_DATA_HOME/icons/hicolor/<size>x<size>/apps/OldUnreal-<game>.png~:
+
+| Game        | Icon source (first that exists)                         |
+|-------------+---------------------------------------------------------|
+| Unreal Gold | ~Help/Logo.bmp~, then ~Help/Unreal.ico~                 |
+| UT99        | ~Help/UnrealTournamentLogo.bmp~, then ~Help/Unreal.ico~ |
+| UT2004      | ~Help/Unreal.ico~, then ~Help/UT2004Logo.bmp~           |
+
+Unreal Gold and UT99 ship a 510-pixel-wide plate logo naming the game, which reads
+better in a launcher than the engine's generic icon. UT2004's equivalent
+(~UT2004Logo.bmp~) is a 512x430 splash screen whose text is illegible at icon
+sizes, so its ~.ico~ is preferred and the splash is only a fallback.
+
+Details that matter:
+
+- *Frame selection:* a ~.ico~ packs several sizes and colour depths of the same
+  artwork — the game icons carry eight frames, including 16-colour and
+  truecolour copies of the 48x48 image. Frames are ranked by pixel size, then
+  bit depth, then colour count, so the truecolour frame wins.
+- *No upscaling:* only sizes the source can fill are written (a 48x48 ~.ico~
+  yields 48 and 32; a 510px logo yields 256 down to 32). A source smaller than
+  every standard size gets a single 32x32 entry.
+- *Square padding:* non-square artwork is padded with transparency rather than
+  stretched.
+- *Fallback:* without ImageMagick the entry's ~Icon=~ is the absolute path to
+  the source file. Most desktop environments render a ~.ico~ that way; it just
+  cannot be resized or themed.
+
+** Entry contents
+
+Beyond the obvious keys, entries carry:
+
+- ~StartupWMClass~ set to the binary name, so the shell matches the running
+  game window to its launcher (the OldUnreal builds link SDL3, which derives
+  its X11 class / Wayland app id from the executable name)
+- ~StartupNotify=false~, since these games never send a startup notification
+  and the cursor would otherwise spin until it times out
+- ~Categories=Game;ActionGame;~ and ~Keywords~ for menu search
+
+Every entry is written executable — file managers refuse to launch a desktop
+shortcut otherwise — and a shortcut landing in the desktop directory is marked
+~metadata::trusted~ for GNOME. ~update-desktop-database~ refreshes the menu,
+and ~desktop-file-validate~ checks the result when installed.
 
 * Download Sources
 

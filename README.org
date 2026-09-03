@@ -40,6 +40,9 @@ generated in each game's archive directory.
 *Install scripts:* ~bash 5+~, ~7z~ or ~7zz~, ~tar~, ~unshield~ (UT2004 only —
 auto-resolved from archive or downloaded)
 
+*Optional:* ImageMagick, for scalable application menu icons rendered from the
+games' own artwork
+
 * Documentation
 
 - [[file:docs/usage.org][Usage Guide]] — All script options, examples, and workflows
